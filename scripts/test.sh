@@ -65,13 +65,34 @@ rm -rf "$daemon_home"
 echo "    daemon start/stop ok"
 
 echo "==> smoke test: codex-desktop"
+# 回归测试：bundled plugins 从只读 Nix store 缓存为可写副本，且能修复历史只读 staging 目录
+desktop_tmp=$(mktemp -d)
+mkdir -p "$desktop_tmp/codex/.tmp/bundled-marketplaces/openai-bundled.staging-stale/plugins/chrome/.codex-plugin"
+echo '{}' > "$desktop_tmp/codex/.tmp/bundled-marketplaces/openai-bundled.staging-stale/plugins/chrome/.codex-plugin/plugin.json"
+chmod 444 "$desktop_tmp/codex/.tmp/bundled-marketplaces/openai-bundled.staging-stale/plugins/chrome/.codex-plugin/plugin.json"
+chmod 555 "$desktop_tmp/codex/.tmp/bundled-marketplaces/openai-bundled.staging-stale/plugins/chrome/.codex-plugin"
+
 # Electron 的 --version 不需要显示服务器
-dversion=$("$desktop/bin/codex-desktop" --version)
+dversion=$(XDG_CACHE_HOME="$desktop_tmp/cache" CODEX_HOME="$desktop_tmp/codex" "$desktop/bin/codex-desktop" --version)
 echo "    ${dversion}"
 [[ "$dversion" == "$(jq -r '."codex-desktop".version' artifacts/versions.json)" ]] || {
   echo "error: desktop version mismatch: $dversion" >&2
   exit 1
 }
+
+staged_plugins="$desktop_tmp/cache/codex-desktop/bundled-plugins-resources/$(basename "$desktop")/plugins/openai-bundled"
+test -f "$desktop_tmp/cache/codex-desktop/bundled-plugins-resources/$(basename "$desktop")/.ready"
+test -w "$staged_plugins/plugins/visualize/.codex-plugin"
+test -w "$staged_plugins/plugins/visualize/.codex-plugin/plugin.json"
+test -x "$staged_plugins/plugins/codex-app-tools/scripts/launch_codex_app_tools_mcp"
+# 历史只读 staging 目录应已被恢复写权限，可正常删除
+test -w "$desktop_tmp/codex/.tmp/bundled-marketplaces/openai-bundled.staging-stale/plugins/chrome/.codex-plugin"
+test -w "$desktop_tmp/codex/.tmp/bundled-marketplaces/openai-bundled.staging-stale/plugins/chrome/.codex-plugin/plugin.json"
+rm -rf "$desktop_tmp"
+
+# 缓存目录不可写时也应能正常回退启动
+XDG_CACHE_HOME=/proc/nonexistent "$desktop/bin/codex-desktop" --version >/dev/null
+echo "    bundled plugins staging ok"
 
 # 关键文件必须存在
 for f in \

@@ -189,11 +189,64 @@ stdenv.mkDerivation {
     mkdir -p $out/lib $out/bin
     cp -r usr/lib/chatgpt $out/lib/codex-desktop
 
+    # Bundled plugins 在 Nix store 中为只读（目录 0555、文件 0444）。
+    # Electron 启动与切回焦点时，BundledPluginsMarketplace 会通过 Node 的
+    # fs.promises.cp（保留源权限位）把 resources/plugins/openai-bundled 拷贝到
+    # ~/.codex/.tmp/bundled-marketplaces/*.staging-*，随后改写 plugin.json
+    # 或清理 staging 目录时触发 EACCES，并残留无法删除的 staging 目录。
+    # 启动前为当前 store 路径缓存一份用户可写的 plugins 副本，并通过上游内置的
+    # CODEX_ELECTRON_BUNDLED_PLUGINS_RESOURCES_PATH 环境变量指向该副本。
+    storeId="$(basename "$out")"
+    cat > bundled-plugins-hook.sh <<'EOF'
+_codex_bundled_plugins_src="@out@/lib/codex-desktop/resources/plugins"
+if [ -z "''${CODEX_ELECTRON_BUNDLED_PLUGINS_RESOURCES_PATH:-}" ] && [ -d "$_codex_bundled_plugins_src" ]; then
+  _codex_cache_base="''${XDG_CACHE_HOME:-''${HOME:+$HOME/.cache}}"
+  if [ -n "$_codex_cache_base" ]; then
+    _codex_cache_root="$_codex_cache_base/codex-desktop/bundled-plugins-resources"
+    _codex_plugins_res="$_codex_cache_root/@storeId@"
+    if [ ! -f "$_codex_plugins_res/.ready" ]; then
+      _codex_staging="$_codex_cache_root/.staging-@storeId@-$$"
+      ${coreutils}/bin/rm -rf "$_codex_staging" 2>/dev/null || true
+      if ${coreutils}/bin/mkdir -p "$_codex_staging/plugins" 2>/dev/null \
+        && ${coreutils}/bin/cp -r --preserve=mode,links --no-preserve=ownership "$_codex_bundled_plugins_src/." "$_codex_staging/plugins/" 2>/dev/null \
+        && ${coreutils}/bin/chmod -R u+w "$_codex_staging/plugins" 2>/dev/null \
+        && ${coreutils}/bin/touch "$_codex_staging/.ready" 2>/dev/null; then
+        if ! ${coreutils}/bin/mv -T "$_codex_staging" "$_codex_plugins_res" 2>/dev/null; then
+          ${coreutils}/bin/rm -rf "$_codex_staging" 2>/dev/null || true
+        fi
+        for _codex_old in "$_codex_cache_root"/*; do
+          if [ "$_codex_old" = "$_codex_plugins_res" ] || { [ ! -e "$_codex_old" ] && [ ! -L "$_codex_old" ]; }; then
+            continue
+          fi
+          ${coreutils}/bin/chmod -R u+w "$_codex_old" 2>/dev/null || true
+          ${coreutils}/bin/rm -rf "$_codex_old" 2>/dev/null || true
+        done
+      else
+        ${coreutils}/bin/chmod -R u+w "$_codex_staging" 2>/dev/null || true
+        ${coreutils}/bin/rm -rf "$_codex_staging" 2>/dev/null || true
+      fi
+    fi
+    if [ -f "$_codex_plugins_res/.ready" ]; then
+      export CODEX_ELECTRON_BUNDLED_PLUGINS_RESOURCES_PATH="$_codex_plugins_res"
+    fi
+  fi
+fi
+_codex_home="''${CODEX_HOME:-''${HOME:+$HOME/.codex}}"
+if [ -n "$_codex_home" ] && [ -d "$_codex_home/.tmp/bundled-marketplaces" ]; then
+  ${coreutils}/bin/chmod -R u+w "$_codex_home/.tmp/bundled-marketplaces" 2>/dev/null || true
+fi
+unset _codex_bundled_plugins_src _codex_cache_base _codex_cache_root _codex_plugins_res _codex_staging _codex_old _codex_home
+EOF
+    substituteInPlace bundled-plugins-hook.sh \
+      --replace-fail "@out@" "$out" \
+      --replace-fail "@storeId@" "$storeId"
+
     makeWrapper $out/lib/codex-desktop/ChatGPT $out/bin/codex-desktop \
       --suffix PATH : ${runtimePath} \
       --suffix LD_LIBRARY_PATH : ${glLibraryPath} \
       --suffix XDG_DATA_DIRS : ${gsettingsSchemaPath} \
       --set-default NIX_SSL_CERT_FILE ${cacert}/etc/ssl/certs/ca-bundle.crt \
+      --run "$(cat bundled-plugins-hook.sh)" \
       --add-flags "\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations}}"
 
     # 桌面入口
