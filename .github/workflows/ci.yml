@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一 ref 的新推送会取消进行中的运行
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+        env:
+          DISABLE_FLAKEHUB: "true"
+        with:
+          flakehub: false
+          extra-conf: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+
+      - name: Setup Nix cache
+        uses: DeterminateSystems/magic-nix-cache-action@main
+
+      - name: Flake check
+        run: nix flake check --print-build-logs
+
+      # aarch64 包只做求值校验：Linux runner 无法原生构建 aarch64，
+      # 这里保证 artifacts/versions.json 里两个架构都齐全、drv 可求值。
+      - name: Evaluate aarch64-linux derivations
+        run: |
+          for pkg in codex-cli codex-desktop default; do
+            echo "==> aarch64-linux.$pkg"
+            nix eval --raw ".#packages.aarch64-linux.$pkg.drvPath"
+            echo
+          done
+
+      # 构建全部包并做冒烟测试（版本输出、关键文件、内置 codex）
+      - name: Integration test
+        run: ./scripts/test.sh --no-check

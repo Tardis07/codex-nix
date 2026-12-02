@@ -1,0 +1,206 @@
+name: Update Codex
+
+on:
+  schedule:
+    # 每天 07:00 UTC 检查上游新版本
+    - cron: '0 7 * * *'
+  workflow_dispatch: # 支持手动触发
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write # 需要 dispatch CI
+
+# 第二次运行会 dispatch 同一分支的 CI 并取消第一次的 CI
+concurrency:
+  group: update-codex
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+        env:
+          DISABLE_FLAKEHUB: "true"
+        with:
+          flakehub: false
+          extra-conf: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+
+      - name: Setup Nix cache
+        uses: DeterminateSystems/magic-nix-cache-action@main
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Run update script
+        id: update
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          chmod +x scripts/update-version.sh
+          if ./scripts/update-version.sh 2>&1 | tee update_output.txt; then
+            echo "update_success=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "update_success=false" >> "$GITHUB_OUTPUT"
+            echo "=== Update script failed ==="
+            cat update_output.txt
+            exit 1
+          fi
+
+          if git diff --quiet artifacts/versions.json; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            echo "已在最新版本，无需更新"
+          else
+            CLI_VERSION=$(jq -r '."codex-cli".version' artifacts/versions.json)
+            DESKTOP_VERSION=$(jq -r '."codex-desktop".version' artifacts/versions.json)
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            echo "cli_version=$CLI_VERSION" >> "$GITHUB_OUTPUT"
+            echo "desktop_version=$DESKTOP_VERSION" >> "$GITHUB_OUTPUT"
+            echo "new_version=$CLI_VERSION" >> "$GITHUB_OUTPUT"
+            echo "检测到新版本 — cli: $CLI_VERSION, desktop: $DESKTOP_VERSION"
+          fi
+
+      - name: Verify packages build
+        if: steps.update.outputs.has_changes == 'true'
+        run: |
+          nix flake check --print-build-logs
+          echo "构建新版本（在开 PR 之前先验证哈希与打包）..."
+          nix build .#codex-cli .#codex-desktop --no-link --print-build-logs
+          ./scripts/test.sh --no-check
+
+      - name: Create Pull Request
+        id: cpr
+        if: steps.update.outputs.has_changes == 'true'
+        uses: peter-evans/create-pull-request@v6
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: "chore: update codex (cli ${{ steps.update.outputs.cli_version }}, desktop ${{ steps.update.outputs.desktop_version }})"
+          title: "chore: update codex (cli ${{ steps.update.outputs.cli_version }}, desktop ${{ steps.update.outputs.desktop_version }})"
+          body: |
+            ## Codex 自动更新
+
+            本 PR 更新 Codex CLI / 桌面端的版本与哈希。
+
+            检测到的版本：
+            - **codex-cli**: `${{ steps.update.outputs.cli_version }}`
+            - **codex-desktop**: `${{ steps.update.outputs.desktop_version }}`
+
+            ### 变更
+            - 更新 `artifacts/versions.json`（版本 + SRI 哈希）
+
+            ### 验证
+            - ✅ `nix flake check` 通过
+            - ✅ 两个包均构建成功
+            - ✅ 冒烟测试通过（`--version`、关键文件、内置 codex）
+
+            ### 上游
+            - CLI: https://github.com/openai/codex/releases
+            - Desktop: https://persistent.oaistatic.com/codex-app-prod/linux/deb/
+
+            ---
+            🤖 本 PR 由 auto-update workflow 自动创建。
+          branch: auto-update/codex-${{ steps.update.outputs.new_version }}
+          delete-branch: true
+          labels: |
+            automated
+            codex-update
+
+      # 机器人开的 PR 不会自动触发 pull_request 工作流，所以这里手动 dispatch
+      # CI，等 Linux 任务通过后再合并；release.yml 依赖本次运行结束后在 master
+      # 上找到新版本。
+      - name: Run CI on the PR and merge it
+        if: steps.update.outputs.has_changes == 'true'
+        timeout-minutes: 90
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.cpr.outputs.pull-request-number }}
+          HEAD_SHA: ${{ steps.cpr.outputs.pull-request-head-sha }}
+          BRANCH: ${{ steps.cpr.outputs.pull-request-branch }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$PR_NUMBER" ] || [ -z "$HEAD_SHA" ] || [ -z "$BRANCH" ]; then
+            echo "::error::create-pull-request 未返回 PR (number='$PR_NUMBER' sha='$HEAD_SHA' branch='$BRANCH')"
+            exit 1
+          fi
+
+          # 复用分支上可能已有该 commit 的 CI，记录后只等新 dispatch 的那次
+          ci_runs() {
+            gh run list --workflow ci.yml --event workflow_dispatch --branch "$BRANCH" --limit 50 \
+              --json databaseId,headSha --jq ".[] | select(.headSha == \"$HEAD_SHA\") | .databaseId"
+          }
+          BEFORE=$(ci_runs)
+          gh workflow run ci.yml --ref "$BRANCH"
+
+          RUN_ID=""
+          for _ in $(seq 1 30); do
+            sleep 10
+            RUN_ID=$(ci_runs | grep -vxF -e "$BEFORE" -e "" | head -n1 || true)
+            [ -n "$RUN_ID" ] && break
+          done
+          if [ -z "$RUN_ID" ]; then
+            echo "::error::dispatch 后没有出现 $HEAD_SHA 的 CI 运行"
+            exit 1
+          fi
+          echo "PR #$PR_NUMBER 的 CI: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$RUN_ID"
+
+          job_conclusion() {
+            gh run view "$RUN_ID" --json status,jobs --jq "
+              ([.jobs[] | select(.name == \"$1\")][0]) as \$j
+              | if \$j == null then (if .status == \"completed\" then \"missing\" else \"\" end)
+                elif \$j.status == \"completed\" then \$j.conclusion
+                else \"\" end"
+          }
+          LINUX=""
+          for _ in $(seq 1 80); do
+            LINUX=$(job_conclusion "Linux (x86_64)")
+            [ -n "$LINUX" ] && break
+            sleep 30
+          done
+          if [ "$LINUX" != "success" ]; then
+            echo "::error::Linux (x86_64) 结果 '$LINUX'，PR #$PR_NUMBER 保持打开"
+            exit 1
+          fi
+
+          MERGED=""
+          for _ in 1 2 3; do
+            if gh pr merge "$PR_NUMBER" --squash --match-head-commit "$HEAD_SHA"; then
+              MERGED=1
+              break
+            fi
+            sleep 20
+          done
+          if [ -z "$MERGED" ]; then
+            echo "::error::Linux CI 已通过，但 PR #$PR_NUMBER 合并失败"
+            exit 1
+          fi
+          echo "✓ 已合并 PR #$PR_NUMBER"
+
+      - name: Report status
+        if: always()
+        env:
+          UPDATE_SUCCESS: ${{ steps.update.outputs.update_success }}
+          HAS_CHANGES: ${{ steps.update.outputs.has_changes }}
+          NEW_VERSION: ${{ steps.update.outputs.new_version }}
+        run: |
+          if [[ "$UPDATE_SUCCESS" == "true" ]]; then
+            if [[ "$HAS_CHANGES" == "true" ]]; then
+              echo "✅ 更新成功，新版本：$NEW_VERSION"
+            else
+              echo "✅ 已是最新版本"
+            fi
+          else
+            echo "❌ 更新失败"
+            exit 1
+          fi

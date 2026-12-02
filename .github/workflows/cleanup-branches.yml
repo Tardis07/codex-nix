@@ -1,0 +1,112 @@
+name: Cleanup Merged Branches
+
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    # 每周日 00:00 UTC 清理残留分支
+    - cron: '0 0 * * 0'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '仅显示将删除的分支（不实际删除）'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  cleanup-pr-branch:
+    name: Delete merged PR branch
+    if: |
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH_NAME: ${{ github.event.pull_request.head.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [[ ! "$BRANCH_NAME" =~ ^auto-update/ ]]; then
+            echo "分支 '$BRANCH_NAME' 不是自动更新分支，跳过"
+            exit 0
+          fi
+
+          echo "PR #$PR_NUMBER 已合并"
+          echo "删除分支：$BRANCH_NAME"
+
+          gh api --method DELETE \
+            "repos/$REPO/git/refs/heads/$BRANCH_NAME" \
+            && echo "✓ 分支已删除" \
+            || echo "⚠ 分支可能已被删除"
+
+  cleanup-stale-branches:
+    name: Cleanup all stale merged branches
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Find and delete stale auto-update branches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 定时任务默认真正删除；手动触发默认 dry-run
+          DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || inputs.dry_run }}
+          REPO: ${{ github.repository }}
+        run: |
+          echo "查找已合并的 auto-update/* 分支..."
+
+          BRANCHES=$(gh api "repos/$REPO/branches" \
+            --paginate \
+            --jq '.[] | select(.name | startswith("auto-update/")) | .name')
+
+          if [ -z "$BRANCHES" ]; then
+            echo "没有 auto-update 分支"
+            exit 0
+          fi
+
+          DELETED=0
+          SKIPPED=0
+
+          while IFS= read -r BRANCH; do
+            echo ""
+            echo "检查分支：$BRANCH"
+
+            MERGED_PR=$(gh pr list --repo "$REPO" --head "$BRANCH" --state merged --json number --jq '.[0].number')
+            if [ -n "$MERGED_PR" ]; then
+              echo "  ✓ PR #$MERGED_PR 已合并"
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "  [DRY RUN] 将删除：$BRANCH"
+                DELETED=$((DELETED + 1))
+              else
+                if gh api --method DELETE "repos/$REPO/git/refs/heads/$BRANCH"; then
+                  echo "  ✓ 已删除：$BRANCH"
+                  DELETED=$((DELETED + 1))
+                else
+                  echo "  ✗ 删除失败：$BRANCH"
+                  SKIPPED=$((SKIPPED + 1))
+                fi
+              fi
+            else
+              echo "  ⊘ 没有对应的已合并 PR，保留"
+              SKIPPED=$((SKIPPED + 1))
+            fi
+
+            sleep 0.5 # 限流
+          done <<< "$BRANCHES"
+
+          echo ""
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "DRY RUN 汇总："
+            echo "  将删除：$DELETED 个分支"
+            echo "  将保留：$SKIPPED 个分支"
+          else
+            echo "清理汇总："
+            echo "  已删除：$DELETED 个分支"
+            echo "  已跳过：$SKIPPED 个分支"
+          fi

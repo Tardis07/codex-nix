@@ -1,0 +1,96 @@
+name: Create Release
+
+on:
+  # Update 工作流结束后触发（绕过 GITHUB_TOKEN 不触发 workflow 的限制）
+  workflow_run:
+    workflows: ["Update Codex"]
+    types:
+      - completed
+  # 人工合并 / 直接推送 versions.json 时也能发布
+  push:
+    branches: [main, master]
+    paths:
+      - "artifacts/versions.json"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  create-release:
+    name: Create GitHub release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Check if release needed
+        id: release_check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CLI_VERSION=$(jq -r '."codex-cli".version' artifacts/versions.json)
+          DESKTOP_VERSION=$(jq -r '."codex-desktop".version' artifacts/versions.json)
+
+          # 以 CLI 版本作为主版本号；如果该 tag 已存在（只有桌面端更新），
+          # 追加 -desktop.<版本> 作为次级 tag。
+          TAG="v${CLI_VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            TAG="v${CLI_VERSION}-desktop.${DESKTOP_VERSION}"
+            echo "v${CLI_VERSION} 已存在，改用 ${TAG}"
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "cli_version=$CLI_VERSION" >> "$GITHUB_OUTPUT"
+          echo "desktop_version=$DESKTOP_VERSION" >> "$GITHUB_OUTPUT"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "Release ${TAG} 已存在，跳过"
+          else
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "将创建 release ${TAG}"
+          fi
+
+      - name: Create release
+        if: steps.release_check.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release_check.outputs.tag }}
+          CLI_VERSION: ${{ steps.release_check.outputs.cli_version }}
+          DESKTOP_VERSION: ${{ steps.release_check.outputs.desktop_version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Codex ${TAG}"
+          git push origin "$TAG"
+
+          gh release create "$TAG" \
+            --title "Codex ${TAG}" \
+            --notes "Auto-updated OpenAI Codex packages.
+
+          | Component | Version |
+          | --- | --- |
+          | \`codex-cli\` | ${CLI_VERSION} |
+          | \`codex-desktop\` | ${DESKTOP_VERSION} |
+
+          ## Installation
+
+          \`\`\`nix
+          inputs.codex-nix.url = \"github:Tardis07/codex-nix/${TAG}\";
+          \`\`\`
+
+          ## What's New
+
+          - Codex CLI: https://github.com/openai/codex/releases
+          - Codex desktop: https://persistent.oaistatic.com/codex-app-prod/linux/deb/
+
+          ## Notes
+
+          - 📦 Linux: x86_64 与 aarch64
+          - ✅ 哈希在发布前已通过构建验证
+          - 🔧 桌面端使用官方 deb + autoPatchelf 原生运行（无需 FHS）"
+
+          echo "✓ 已创建 release ${TAG}"
