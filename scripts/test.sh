@@ -44,8 +44,25 @@ echo "    ${version}"
   exit 1
 }
 test -x "$cli/bin/codex"
+# 完整包必须带上清单与内置资源，否则 app-server daemon 无法启动
+test -f "$cli/codex-package.json"
+test -x "$cli/codex-path/rg"
+test -x "$cli/codex-resources/bwrap"
 # shellcheck disable=SC2012
 test -n "$(ls -A "$cli/share/bash-completion/completions" 2>/dev/null || true)"
+
+# 回归测试：daemon 需要 codex-package.json，缺了会报
+# "this CLI has no complete local package"
+echo "==> smoke test: codex-cli app-server daemon"
+daemon_home=$(mktemp -d)
+CODEX_HOME="$daemon_home" "$cli/bin/codex" app-server daemon start >/dev/null 2>&1 || {
+  echo "error: app-server daemon failed to start (missing codex-package.json?)" >&2
+  CODEX_HOME="$daemon_home" "$cli/bin/codex" app-server daemon start >&2 || true
+  exit 1
+}
+CODEX_HOME="$daemon_home" "$cli/bin/codex" app-server daemon stop >/dev/null 2>&1 || true
+rm -rf "$daemon_home"
+echo "    daemon start/stop ok"
 
 echo "==> smoke test: codex-desktop"
 # Electron 的 --version 不需要显示服务器

@@ -12,7 +12,8 @@
 ## 提供内容
 
 - **两个组件**：
-  - `codex-cli` —— Codex CLI（`codex`），官方 musl 静态单文件，直接取自 GitHub Releases。
+  - `codex-cli` —— Codex CLI（`codex`），官方完整包
+    （`codex-package-<target>.tar.gz`：静态二进制 + `codex-package.json` + 内置 `rg`/`bwrap`）。
   - `codex-desktop` —— Codex 桌面端（OpenAI 官方 Linux 版 ChatGPT 桌面应用），取自官方 `.deb`。
 - **原生运行，无 FHS 沙箱**：桌面端用 `autoPatchelfHook` 修补 ELF 解释器与 RPATH，
   与 nixpkgs 中 VS Code 的做法一致；不依赖 `nix-ld`，也不需要 `buildFHSEnv`。
@@ -139,9 +140,10 @@ X11 下无需任何配置。
 | 项目 | 说明 |
 | --- | --- |
 | 上游 | `https://github.com/openai/codex/releases`，tag 形如 `rust-v0.172.0` |
-| 产物 | `codex-<target>.tar.gz`（musl 静态链接单文件） |
-| 打包 | 直接安装为 `$out/bin/codex`，不需要 patchelf |
-| 运行时 | wrapper 追加 `ripgrep`、`bubblewrap` 到 `PATH`（沙箱模式需要） |
+| 产物 | `codex-package-<target>.tar.gz` —— **完整包**，不是裸的 `codex-<target>.tar.gz` |
+| 布局 | 原样安装到 store 根目录：`bin/codex`、`codex-package.json`、`codex-path/rg`、`codex-resources/{bwrap,voice}` |
+| 打包 | 不需要 wrapper，也不需要 patchelf；包内全是 musl 静态二进制 |
+| 运行时 | CLI 会自己把 `codex-path`（内置 `rg`）和 `codex-resources`（内置 `bwrap`）加入 `PATH` |
 | 补全 | bash / zsh / fish |
 
 ### `codex-desktop`
@@ -181,7 +183,7 @@ artifacts/
 
 1. `update.yml` 每天 07:00 UTC 运行（也可在 Actions 页面手动 `workflow_dispatch`）。
 2. `scripts/update-version.sh`：
-   - `codex-cli`：调用 GitHub API 取 `releases/latest`，对两个 musl target 执行
+   - `codex-cli`：调用 GitHub API 取 `releases/latest`，对两个 musl target 的**完整包**执行
      `nix store prefetch-file --hash-type sha256` 预取哈希。
    - `codex-desktop`：读取官方 APT 仓库的 `dists/stable/main/binary-<arch>/Packages`，
      直接使用元数据里的 `SHA256` 转成 SRI，**无需下载 500MB 的 deb**。
@@ -252,6 +254,16 @@ codex-nix.packages.${system}.codex-desktop.override {
 ```
 
 `srcOverride` 只替换源码，打包逻辑（patcher、wrapper、桌面项）保持不变，不需要 `--impure`。
+
+### `codex` 报 `this CLI has no complete local package`
+
+该错误表示用的是裸的 `codex-<target>.tar.gz` 产物，里面没有 `codex-package.json`，
+CLI 因此无法准备后台 app-server daemon。本 flake 打包的是完整的
+`codex-package-<target>.tar.gz`，`$out/codex-package.json`、`$out/codex-path/rg`、
+`$out/codex-resources/bwrap` 始终存在。如果仍然遇到，说明 pin 的是旧版本，
+执行 `nix flake update codex-nix` 即可。
+
+临时绕过办法：给命令加 `--no-daemon`。
 
 ### 桌面端启动报 `libGL.so.1` / ANGLE 错误
 

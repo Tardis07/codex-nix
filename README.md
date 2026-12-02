@@ -12,7 +12,8 @@ English | [简体中文](README-zh.md)
 ## What This Provides
 
 - **Two components**:
-  - `codex-cli` — the Codex CLI (`codex`), the official musl static single binary taken straight from GitHub Releases.
+  - `codex-cli` — the Codex CLI (`codex`), the official complete Linux package
+    (`codex-package-<target>.tar.gz`: static binary + `codex-package.json` + bundled `rg`/`bwrap`).
   - `codex-desktop` — the Codex desktop app (OpenAI's official Linux ChatGPT desktop app), taken from the official `.deb`.
 - **Native execution, no FHS sandbox**: the desktop app is patched with `autoPatchelfHook`
   (ELF interpreter + RPATH), the same approach nixpkgs uses for VS Code. No `nix-ld`
@@ -141,9 +142,10 @@ No configuration is needed on X11.
 | Item | Description |
 | --- | --- |
 | Upstream | `https://github.com/openai/codex/releases`, tags look like `rust-v0.172.0` |
-| Artifact | `codex-<target>.tar.gz` (musl statically linked single binary) |
-| Packaging | Installed directly as `$out/bin/codex`; no patchelf needed |
-| Runtime | Wrapper appends `ripgrep` and `bubblewrap` to `PATH` (needed for sandbox mode) |
+| Artifact | `codex-package-<target>.tar.gz` — the **complete** package, not the bare `codex-<target>.tar.gz` |
+| Layout | Installed verbatim at the store root: `bin/codex`, `codex-package.json`, `codex-path/rg`, `codex-resources/{bwrap,voice}` |
+| Packaging | No wrapper and no patchelf needed; everything inside is a musl static binary |
+| Runtime | The CLI prepends its own `codex-path` (bundled `rg`) and `codex-resources` (bundled `bwrap`) to `PATH` |
 | Completions | bash / zsh / fish |
 
 ### `codex-desktop`
@@ -184,8 +186,8 @@ artifacts/
 
 1. `update.yml` runs daily at 07:00 UTC (or manually via `workflow_dispatch` in the Actions tab).
 2. `scripts/update-version.sh`:
-   - `codex-cli`: queries the GitHub API for `releases/latest` and prefetches hashes for both
-     musl targets with `nix store prefetch-file --hash-type sha256`.
+   - `codex-cli`: queries the GitHub API for `releases/latest` and prefetches hashes for the
+     complete package of both musl targets with `nix store prefetch-file --hash-type sha256`.
    - `codex-desktop`: reads the official APT metadata at
      `dists/stable/main/binary-<arch>/Packages` and converts the `SHA256` field to SRI —
      **the 500 MB `.deb` is never downloaded**.
@@ -259,6 +261,16 @@ codex-nix.packages.${system}.codex-desktop.override {
 
 `srcOverride` only replaces the source; the packaging logic (patcher, wrapper, desktop entry)
 is unchanged and no `--impure` is required.
+
+### `codex` fails with "this CLI has no complete local package"
+
+That error means the binary was packaged from the bare `codex-<target>.tar.gz` asset, which has no
+`codex-package.json`, so the CLI cannot prepare its background app-server daemon. This flake
+packages the complete `codex-package-<target>.tar.gz` instead, so `$out/codex-package.json`,
+`$out/codex-path/rg` and `$out/codex-resources/bwrap` are always present. If you see it, you are
+running an outdated pin — `nix flake update codex-nix`.
+
+As a temporary workaround the CLI also accepts `--no-daemon`.
 
 ### Desktop app reports `libGL.so.1` / ANGLE errors
 

@@ -3,6 +3,7 @@
 #
 # 数据来源：
 #   codex-cli     -> GitHub Releases (openai/codex, tag 形如 rust-v0.172.0)
+#                    使用 codex-package-<target>.tar.gz（完整包，含 codex-package.json）
 #   codex-desktop -> OpenAI 官方 Linux APT 仓库 (stable/main/binary-<arch>/Packages)
 #
 # 依赖：bash, curl, jq, awk, nix (nix store prefetch-file / nix hash convert)
@@ -71,7 +72,7 @@ else
   cli_targets='{}'
   for entry in "${CLI_TARGETS[@]}"; do
     IFS=':' read -r system target <<<"$entry"
-    url="https://github.com/${CLI_REPO}/releases/download/${cli_tag}/codex-${target}.tar.gz"
+    url="https://github.com/${CLI_REPO}/releases/download/${cli_tag}/codex-package-${target}.tar.gz"
     log_info "  预取哈希 ${system} <- ${url}"
     hash=$(nix store prefetch-file --json --hash-type sha256 "$url" | jq -r '.hash')
     if [[ -z "$hash" || "$hash" == "null" ]]; then
