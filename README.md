@@ -26,15 +26,22 @@ English | [简体中文](README-zh.md)
 
 ## Quick Start
 
+Default (= codex-desktop)
+
 ```bash
-# Codex CLI
-nix run github:Tardis07/codex-nix#codex-cli
-
-# Codex desktop app
-nix run github:Tardis07/codex-nix#codex-desktop
-
-# Default (= codex-desktop)
 nix run github:Tardis07/codex-nix
+```
+
+Codex CLI
+
+```bash
+nix run github:Tardis07/codex-nix#codex-cli
+```
+
+Codex desktop app
+
+```bash
+nix run github:Tardis07/codex-nix#codex-desktop
 ```
 
 ## Installation

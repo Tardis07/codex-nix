@@ -25,15 +25,22 @@
 
 ## 快速开始
 
+默认（= codex-desktop）
+
 ```bash
-# Codex CLI
-nix run github:Tardis07/codex-nix#codex-cli
-
-# Codex 桌面端
-nix run github:Tardis07/codex-nix#codex-desktop
-
-# 默认（= codex-desktop）
 nix run github:Tardis07/codex-nix
+```
+
+Codex CLI
+
+```bash
+nix run github:Tardis07/codex-nix#codex-cli
+```
+
+Codex 桌面端
+
+```bash
+nix run github:Tardis07/codex-nix#codex-desktop
 ```
 
 ## 安装
