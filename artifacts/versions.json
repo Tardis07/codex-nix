@@ -1,33 +1,33 @@
 {
   "codex-cli": {
-    "tag": "rust-v0.172.0",
+    "tag": "rust-v0.173.0",
     "targets": {
       "aarch64-linux": {
-        "hash": "sha256-+vF7gHGSfzM0aoBdyMtF3k4IwNdc8OXmjOzdyii4hh4=",
+        "hash": "sha256-YH2u05GUpXoM5Ifo3SAQBMdkjioH572n0DonXwPhokw=",
         "target": "aarch64-unknown-linux-musl",
-        "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-aarch64-unknown-linux-musl.tar.gz"
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.173.0/codex-package-aarch64-unknown-linux-musl.tar.gz"
       },
       "x86_64-linux": {
-        "hash": "sha256-Y+OwAGXtf2IWbQUi4X9mPLhmox2A0D5jNlSC7TSh2ZE=",
+        "hash": "sha256-nqNmnIh43mV42K2GZTNi2fBrK8KFJHoVhXp/hFzhPew=",
         "target": "x86_64-unknown-linux-musl",
-        "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-x86_64-unknown-linux-musl.tar.gz"
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.173.0/codex-package-x86_64-unknown-linux-musl.tar.gz"
       }
     },
-    "version": "0.172.0"
+    "version": "0.173.0"
   },
   "codex-desktop": {
     "targets": {
       "aarch64-linux": {
         "arch": "arm64",
-        "hash": "sha256-0RrbmhPSG8X1FIhZJCB68OhompeDKFUOOkOJWmlgPYk=",
-        "url": "https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt/chatgpt_26.1120.50957_arm64.deb"
+        "hash": "sha256-lurbHDs+siZYSccd0bleqkghA7OUD/ihJQ+o6siYY5E=",
+        "url": "https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt/chatgpt_26.1123.101703_arm64.deb"
       },
       "x86_64-linux": {
         "arch": "amd64",
-        "hash": "sha256-6Ks435bWBw/V1FgqYGSQY3coJDu1Kentrhmz8KbmZNI=",
-        "url": "https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt/chatgpt_26.1120.50957_amd64.deb"
+        "hash": "sha256-lun+GgfX2Bj7p/0BZFpf+OxKm8cXy3ICjN9YbZj/pzE=",
+        "url": "https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt/chatgpt_26.1123.101703_amd64.deb"
       }
     },
-    "version": "26.1120.50957"
+    "version": "26.1123.101703"
   }
 }
