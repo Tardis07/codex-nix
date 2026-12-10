@@ -1,26 +1,26 @@
 {
   "codex-cli": {
-    "tag": "rust-v0.175.0",
+    "tag": "rust-v0.176.0",
     "targets": {
       "aarch64-linux": {
-        "hash": "sha256-bq4QS/b+nbCrJUm9JBU0M+PNhQcqj5pgjeQHHUmZLJg=",
+        "hash": "sha256-gpNuoPupaYWdXo9EVzMX+JOJGqEdbuczQRZADU+bOAc=",
         "target": "aarch64-unknown-linux-musl",
-        "url": "https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-package-aarch64-unknown-linux-musl.tar.gz"
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.176.0/codex-package-aarch64-unknown-linux-musl.tar.gz"
       },
       "x86_64-linux": {
-        "hash": "sha256-ue5Bt5wmyDFwAYKPxt1Oows4yLGR7FOujVa/MUhnIoE=",
+        "hash": "sha256-6PMFc05DjYAtAazyPgVYMCXARpuDgW+3ASom+yv4PB4=",
         "target": "x86_64-unknown-linux-musl",
-        "url": "https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-package-x86_64-unknown-linux-musl.tar.gz"
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.176.0/codex-package-x86_64-unknown-linux-musl.tar.gz"
       }
     },
-    "version": "0.175.0"
+    "version": "0.176.0"
   },
   "codex-desktop": {
     "targets": {
       "aarch64-linux": {
         "arch": "arm64",
-        "hash": "sha256-yBz8YfumR52XR/LZQskQ+aAHcbHrcvYDS2Yc/AbHUwU=",
-        "url": "https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt/chatgpt_26.1204.51411_arm64.deb"
+        "hash": "sha256-7mnZX75pUl67I//LFkz5xXKavX9uyMoJGX1s/dScVfg=",
+        "url": "https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt/chatgpt_26.1209.21055_arm64.deb"
       },
       "x86_64-linux": {
         "arch": "amd64",
