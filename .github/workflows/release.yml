@@ -19,20 +19,63 @@ permissions:
 jobs:
   create-release:
     name: Create GitHub release
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Check if release needed
         id: release_check
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+
           CLI_VERSION=$(jq -r '."codex-cli".version' artifacts/versions.json)
+          CLI_TAG=$(jq -r '."codex-cli".tag // empty' artifacts/versions.json)
           DESKTOP_VERSION=$(jq -r '."codex-desktop".version' artifacts/versions.json)
+
+          # 查找上一个已发布的 GitHub release，用于计算版本差异与跳过重复发版
+          PREV_TAG=$(gh release list --limit 20 --json tagName,isDraft,isPrerelease \
+            --jq '[.[] | select(.isDraft == false and .isPrerelease == false)][0].tagName // empty')
+
+          PREV_CLI_VERSION=""
+          PREV_CLI_TAG=""
+          PREV_DESKTOP_VERSION=""
+          if [[ -n "$PREV_TAG" ]]; then
+            if ! git rev-parse --verify "refs/tags/${PREV_TAG}" >/dev/null 2>&1; then
+              git fetch origin "refs/tags/${PREV_TAG}:refs/tags/${PREV_TAG}" 2>/dev/null || true
+            fi
+            if git cat-file -e "${PREV_TAG}:artifacts/versions.json" 2>/dev/null; then
+              PREV_JSON=$(git show "${PREV_TAG}:artifacts/versions.json")
+              PREV_CLI_VERSION=$(jq -r '."codex-cli".version // empty' <<<"$PREV_JSON")
+              PREV_CLI_TAG=$(jq -r '."codex-cli".tag // empty' <<<"$PREV_JSON")
+              PREV_DESKTOP_VERSION=$(jq -r '."codex-desktop".version // empty' <<<"$PREV_JSON")
+            fi
+          fi
+
+          {
+            echo "cli_version=${CLI_VERSION}"
+            echo "cli_tag=${CLI_TAG}"
+            echo "desktop_version=${DESKTOP_VERSION}"
+            echo "prev_tag=${PREV_TAG}"
+            echo "prev_cli_version=${PREV_CLI_VERSION}"
+            echo "prev_cli_tag=${PREV_CLI_TAG}"
+            echo "prev_desktop_version=${PREV_DESKTOP_VERSION}"
+          } >> "$GITHUB_OUTPUT"
+
+          # 若两个组件版本都与上一个 release 完全一致，跳过（避免重复打 -desktop.<版本> tag）
+          if [[ -n "$PREV_TAG" \
+                && "$CLI_VERSION" == "$PREV_CLI_VERSION" \
+                && "$DESKTOP_VERSION" == "$PREV_DESKTOP_VERSION" ]]; then
+            echo "tag=${PREV_TAG}" >> "$GITHUB_OUTPUT"
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "版本与上一个 release (${PREV_TAG}) 一致，跳过"
+            exit 0
+          fi
 
           # 以 CLI 版本作为主版本号；如果该 tag 已存在（只有桌面端更新），
           # 追加 -desktop.<版本> 作为次级 tag。
@@ -42,55 +85,128 @@ jobs:
             echo "v${CLI_VERSION} 已存在，改用 ${TAG}"
           fi
 
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "cli_version=$CLI_VERSION" >> "$GITHUB_OUTPUT"
-          echo "desktop_version=$DESKTOP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "should_release=false" >> "$GITHUB_OUTPUT"
             echo "Release ${TAG} 已存在，跳过"
           else
             echo "should_release=true" >> "$GITHUB_OUTPUT"
-            echo "将创建 release ${TAG}"
+            echo "将创建 release ${TAG}（上一版本：${PREV_TAG:-<none>}）"
           fi
 
       - name: Create release
         if: steps.release_check.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
           TAG: ${{ steps.release_check.outputs.tag }}
           CLI_VERSION: ${{ steps.release_check.outputs.cli_version }}
+          CLI_TAG: ${{ steps.release_check.outputs.cli_tag }}
           DESKTOP_VERSION: ${{ steps.release_check.outputs.desktop_version }}
+          PREV_TAG: ${{ steps.release_check.outputs.prev_tag }}
+          PREV_CLI_VERSION: ${{ steps.release_check.outputs.prev_cli_version }}
+          PREV_CLI_TAG: ${{ steps.release_check.outputs.prev_cli_tag }}
+          PREV_DESKTOP_VERSION: ${{ steps.release_check.outputs.prev_desktop_version }}
         run: |
+          set -euo pipefail
+
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "Codex ${TAG}"
-          git push origin "$TAG"
+          if ! git rev-parse --verify "refs/tags/${TAG}" >/dev/null 2>&1; then
+            git tag -a "$TAG" -m "Codex ${TAG}"
+            git push origin "$TAG"
+          fi
+
+          NOTES_FILE=$(mktemp)
+          trap 'rm -f "$NOTES_FILE"' EXIT
+
+          {
+            echo "Auto-updated OpenAI Codex packages."
+            echo ""
+            if [[ -n "$PREV_TAG" && ( -n "$PREV_CLI_VERSION" || -n "$PREV_DESKTOP_VERSION" ) ]]; then
+              echo "| Component | Previous | Current |"
+              echo "| --- | --- | --- |"
+              if [[ "$CLI_VERSION" == "$PREV_CLI_VERSION" ]]; then
+                echo "| \`codex-cli\` | \`${PREV_CLI_VERSION}\` | \`${CLI_VERSION}\` *(unchanged)* |"
+              else
+                echo "| \`codex-cli\` | \`${PREV_CLI_VERSION:-—}\` | \`${CLI_VERSION}\` |"
+              fi
+              if [[ "$DESKTOP_VERSION" == "$PREV_DESKTOP_VERSION" ]]; then
+                echo "| \`codex-desktop\` | \`${PREV_DESKTOP_VERSION}\` | \`${DESKTOP_VERSION}\` *(unchanged)* |"
+              else
+                echo "| \`codex-desktop\` | \`${PREV_DESKTOP_VERSION:-—}\` | \`${DESKTOP_VERSION}\` |"
+              fi
+            else
+              echo "| Component | Version |"
+              echo "| --- | --- |"
+              echo "| \`codex-cli\` | \`${CLI_VERSION}\` |"
+              echo "| \`codex-desktop\` | \`${DESKTOP_VERSION}\` |"
+            fi
+            echo ""
+            echo "## Installation"
+            echo ""
+            echo '```nix'
+            echo "inputs.codex-nix.url = \"github:${REPO}/${TAG}\";"
+            echo '```'
+            echo ""
+            echo "## What's New"
+            echo ""
+
+            if [[ -n "$CLI_TAG" ]]; then
+              CLI_RELEASE_URL="https://github.com/openai/codex/releases/tag/${CLI_TAG}"
+            else
+              CLI_RELEASE_URL="https://github.com/openai/codex/releases"
+            fi
+
+            if [[ -n "$PREV_CLI_VERSION" ]]; then
+              if [[ "$CLI_VERSION" == "$PREV_CLI_VERSION" ]]; then
+                echo "- **codex-cli**: \`${CLI_VERSION}\` (unchanged)"
+              elif [[ -n "$PREV_CLI_TAG" && -n "$CLI_TAG" && "$PREV_CLI_TAG" != "$CLI_TAG" ]]; then
+                echo "- **codex-cli**: \`${PREV_CLI_VERSION}\` → \`${CLI_VERSION}\` ([Release Notes](${CLI_RELEASE_URL}) · [Upstream Diff](https://github.com/openai/codex/compare/${PREV_CLI_TAG}...${CLI_TAG}))"
+              else
+                echo "- **codex-cli**: \`${PREV_CLI_VERSION}\` → \`${CLI_VERSION}\` ([Release Notes](${CLI_RELEASE_URL}))"
+              fi
+            else
+              echo "- **codex-cli**: \`${CLI_VERSION}\` ([Release Notes](${CLI_RELEASE_URL}))"
+            fi
+
+            DESKTOP_CHANGELOG_URL="https://developers.openai.com/codex/changelog/"
+            if [[ -n "$PREV_DESKTOP_VERSION" ]]; then
+              if [[ "$DESKTOP_VERSION" == "$PREV_DESKTOP_VERSION" ]]; then
+                echo "- **codex-desktop**: \`${DESKTOP_VERSION}\` (unchanged)"
+              else
+                echo "- **codex-desktop**: \`${PREV_DESKTOP_VERSION}\` → \`${DESKTOP_VERSION}\` ([Changelog](${DESKTOP_CHANGELOG_URL}))"
+              fi
+            else
+              echo "- **codex-desktop**: \`${DESKTOP_VERSION}\` ([Changelog](${DESKTOP_CHANGELOG_URL}))"
+            fi
+
+            if [[ -n "$PREV_TAG" ]] && git rev-parse --verify "refs/tags/${PREV_TAG}" >/dev/null 2>&1; then
+              PACKAGING_COMMITS=$(git log --no-merges --pretty=format:'  - %s (%h)' "${PREV_TAG}..HEAD" \
+                | grep -vE '^  - chore: update codex\b' || true)
+              if [[ -n "$PACKAGING_COMMITS" ]]; then
+                echo "- **Packaging changes**:"
+                printf '%s\n' "$PACKAGING_COMMITS"
+              fi
+            fi
+
+            if [[ -n "$PREV_TAG" ]]; then
+              echo "- **Full Changelog**: [\`${PREV_TAG}...${TAG}\`](https://github.com/${REPO}/compare/${PREV_TAG}...${TAG})"
+            fi
+
+            echo ""
+            echo "## Notes"
+            echo ""
+            echo "- 📦 Linux: x86_64 与 aarch64"
+            echo "- ✅ 哈希在发布前已通过构建验证"
+            echo "- 🔧 桌面端使用官方 deb + autoPatchelf 原生运行（无需 FHS）"
+          } > "$NOTES_FILE"
+
+          cat "$NOTES_FILE"
 
           gh release create "$TAG" \
             --title "Codex ${TAG}" \
-            --notes "Auto-updated OpenAI Codex packages.
-
-          | Component | Version |
-          | --- | --- |
-          | \`codex-cli\` | ${CLI_VERSION} |
-          | \`codex-desktop\` | ${DESKTOP_VERSION} |
-
-          ## Installation
-
-          \`\`\`nix
-          inputs.codex-nix.url = \"github:Tardis07/codex-nix/${TAG}\";
-          \`\`\`
-
-          ## What's New
-
-          - Codex CLI: https://github.com/openai/codex/releases
-          - Codex desktop: https://persistent.oaistatic.com/codex-app-prod/linux/deb/
-
-          ## Notes
-
-          - 📦 Linux: x86_64 与 aarch64
-          - ✅ 哈希在发布前已通过构建验证
-          - 🔧 桌面端使用官方 deb + autoPatchelf 原生运行（无需 FHS）"
+            --notes-file "$NOTES_FILE"
 
           echo "✓ 已创建 release ${TAG}"
