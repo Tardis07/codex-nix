@@ -288,23 +288,25 @@ HTTPS_PROXY=http://127.0.0.1:7890 codex-desktop
 
 ### 沙箱 / `bubblewrap` 报错
 
-Codex CLI 的沙箱模式需要 `bubblewrap`，本包已在 `PATH` 中提供。若系统禁用了非特权
-user namespace（例如容器内），可在配置中关闭沙箱：
+Codex CLI 在 Linux 上使用 `bubblewrap` 实现沙箱，本包已将其加入启动器的 `PATH`。
+若 Codex 提示找不到辅助程序或 user namespace 报错，请确认正在使用本包的 CLI，
+并检查宿主系统是否允许其 Bubblewrap 辅助程序正常运行。有关不同发行版的配置
+（包括 AppArmor 限制），请参阅 [Codex Linux 沙箱指南](https://learn.chatgpt.com/docs/sandboxing)。
 
-```toml
-# ~/.codex/config.toml
-sandbox_mode = "danger-full-access"
-```
+请保持 CLI 沙箱启用。若宿主系统或容器安全策略阻止 Bubblewrap 运行，请先收集
+完整启动报错与宿主系统发行版、版本信息，再判断是否需要调整安全策略。
 
 ### Electron 沙箱崩溃（`SUID sandbox helper`）
 
-个别内核/容器环境会因 user namespace 限制导致 Electron 无法启动，可临时加参数：
+桌面端的 Electron/Chromium 沙箱与 Codex CLI 沙箱相互独立。部分内核或容器环境
+可能因 user namespace 限制而导致 Electron 无法启动。NixOS 的
+`security.unprivilegedUsernsClone` 选项已在
+[本 flake 锁定的 Nixpkgs 版本中移除](https://github.com/NixOS/nixpkgs/blob/e713fda5ec9fad59317d86214b1ee646a11896ea/nixos/modules/security/misc.nix#L7-L20)，
+请勿在使用该版本的配置中添加此选项。
 
-```bash
-codex-desktop --no-sandbox
-```
-
-或启用 `security.unprivilegedUsernsClone`（NixOS 选项）。
+正常使用时请保持 Electron 沙箱启用。排查时请记录完整的 Electron 启动报错以及
+宿主系统的 NixOS 版本或 Linux 发行版信息。背景资料见
+[Electron 沙箱文档](https://www.electronjs.org/docs/latest/tutorial/sandbox)。
 
 ### 内置自动更新
 

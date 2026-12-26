@@ -296,25 +296,27 @@ HTTPS_PROXY=http://127.0.0.1:7890 codex-desktop
 
 ### Sandbox / `bubblewrap` errors
 
-The Codex CLI sandbox mode requires `bubblewrap`, which this package already puts on `PATH`.
-If your system disables unprivileged user namespaces (for example inside a container), disable
-the sandbox:
+The Codex CLI uses `bubblewrap` for Linux sandboxing, and this package puts it on
+the launcher's `PATH`. If Codex reports a missing helper or a user namespace error,
+check that the packaged CLI is being used and that the host allows its Bubblewrap
+helper to run. See [Codex's Linux sandbox guidance](https://learn.chatgpt.com/docs/sandboxing)
+for distribution-specific setup, including AppArmor restrictions.
 
-```toml
-# ~/.codex/config.toml
-sandbox_mode = "danger-full-access"
-```
+Keep the CLI sandbox enabled. If the host or container policy prevents Bubblewrap
+from working, collect the exact startup error and host distribution/version before
+changing any security policy.
 
 ### Electron sandbox crash (`SUID sandbox helper`)
 
-Some kernel/container setups restrict user namespaces and prevent Electron from starting. Work
-around it with:
+The desktop app's Electron/Chromium sandbox is separate from the Codex CLI sandbox.
+Some kernel or container setups restrict user namespaces and can prevent Electron
+from starting. The NixOS option `security.unprivilegedUsernsClone` was
+[removed in the Nixpkgs revision pinned by this flake](https://github.com/NixOS/nixpkgs/blob/e713fda5ec9fad59317d86214b1ee646a11896ea/nixos/modules/security/misc.nix#L7-L20);
+do not add it to a configuration using that revision.
 
-```bash
-codex-desktop --no-sandbox
-```
-
-Or enable the `security.unprivilegedUsernsClone` NixOS option.
+Keep the Electron sandbox enabled for normal use. Record the exact Electron
+startup error and the host's NixOS release or Linux distribution when diagnosing
+the issue. For background, see [Electron's sandbox documentation](https://www.electronjs.org/docs/latest/tutorial/sandbox).
 
 ### Built-in auto-updater
 
